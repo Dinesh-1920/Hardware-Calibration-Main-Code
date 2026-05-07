@@ -1,0 +1,95 @@
+#include <Arduino.h>
+#include <EEPROM.h>
+#include "HX711.h"
+
+#define DOUT_PIN   16
+#define SCK_PIN    17
+#define TARE_ADDR  0
+#define CALIB_ADDR 4
+
+HX711 scale;
+
+long adc_empty = 0;
+bool calibrated = false;
+float calibration_factor = 1.0;
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+
+  EEPROM.begin(16);
+  Serial.println("=== HX711 CALIBRATION TOOL ===");
+  scale.begin(DOUT_PIN, SCK_PIN);
+  delay(500);
+
+  Serial.println("Remove all weight and press 't' to tare.");
+  Serial.println("Press 'x' to erase saved calibration.");
+}
+
+void loop() {
+  if (Serial.available()) {
+    char cmd = Serial.read();
+
+    if (cmd == 't') {
+      Serial.println("Taring...");
+      scale.tare(10);
+      adc_empty = scale.get_offset();
+      EEPROM.put(TARE_ADDR, adc_empty);
+      EEPROM.commit();
+      Serial.print("Tare done. Zero offset (raw ADC): ");
+      Serial.println(adc_empty);
+      Serial.println("Tare saved to EEPROM.");
+      Serial.println("Place 1000g weight and press 's' to set span.");
+    }
+
+    else if (cmd == 's') {
+      Serial.println("Taking 10 readings over 5 seconds...");
+      float sum = 0;
+      for (int i = 0; i < 10; i++) {
+        long adc_loaded = scale.read_average(5);
+        sum += (adc_loaded - adc_empty) / 1000.0;
+        Serial.print(".");
+        delay(500);
+      }
+      Serial.println();
+
+      calibration_factor = sum / 10.0;
+      scale.set_scale(calibration_factor);
+      calibrated = true;
+
+      EEPROM.put(CALIB_ADDR, calibration_factor);
+      EEPROM.commit();
+
+      Serial.print("Calibration saved to EEPROM: ");
+      Serial.println(calibration_factor, 4);
+      Serial.println("Testing... remove weight and watch readings.");
+      Serial.println("Press 'z' to zero/tare at any time.");
+    }
+
+    else if (cmd == 'z') {
+      scale.tare(10);
+      adc_empty = scale.get_offset();
+      Serial.println("Re-tared.");
+    }
+
+    else if (cmd == 'x') {
+      long zero_l = 0;
+      float zero_f = 0.0;
+      EEPROM.put(TARE_ADDR, zero_l);
+      EEPROM.put(CALIB_ADDR, zero_f);
+      EEPROM.commit();
+      Serial.println("EEPROM tare and calibration erased.");
+    }
+  }
+
+  if (calibrated) {
+    static unsigned long lastPrint = 0;
+    if (millis() - lastPrint > 2000) {
+      float weight = scale.get_units(5);
+      Serial.print("Weight: ");
+      Serial.print(weight, 1);
+      Serial.println(" g");
+      lastPrint = millis();
+    }
+  }
+}
